@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/qwqnt-community/types/main/plugin.schema.json",
+  "name": "qwqnt-voice-to-audio",
+  "version": "0.2.0",
+  "description": "右键将 QQ 语音消息另存为 WAV 音频",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "scripts": {
+    "build": "vite build --mode main && vite build --mode preload && vite build --mode renderer",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "silk-wasm": "3.7.1"
+  },
+  "devDependencies": {
+    "vite": "8.1.5"
+  },
+  "qwqnt": {
+    "name": "语音转音频",
+    "dependencies": { "qwqnt-hako?": "^1.0.1" },
+    "inject": {
+      "main": "./dist/main/index.js",
+      "preload": "./dist/preload/index.js",
+      "renderer": "./dist/renderer/index.js"
+    }
+  }
+}
