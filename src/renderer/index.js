@@ -7,7 +7,13 @@ const menuSelector = '.q-context-menu';
 const itemSelector = '[data-qwqnt-voice-to-audio]';
 const icon = '<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h2l3-6 4 12 3-8 2 2h2"/></svg>';
 let pending;
+let selected;
 let notice;
+
+function clearTarget() {
+  pending = selected = undefined;
+  document.querySelectorAll(itemSelector).forEach(item => item.remove());
+}
 
 function showNotice(text, isError = false) {
   notice?.remove();
@@ -21,9 +27,17 @@ function showNotice(text, isError = false) {
   setTimeout(() => element.remove(), 3200);
 }
 
-async function exportVoice(voice) {
+async function exportVoice(target) {
+  const current = target.origin.isConnected && findVoiceMessage(target.origin);
+  if (selected !== target || !current || current.row !== target.row || current.message !== target.message ||
+      current.element !== target.element || current.message.msgId !== target.id ||
+      (current.message.peerUid || current.message.peerUin) !== target.peer) {
+    showNotice('无法确认原语音，请重新右键选择。', true);
+    return;
+  }
+  selected = undefined;
   try {
-    const result = await window.qwqntVoiceToAudio.save(voice.cachePath);
+    const result = await window.qwqntVoiceToAudio.save(current.cachePath, current.expectedBytes);
     if (result.error) showNotice(result.error, true);
     else if (result.saved) showNotice(result.warning || '语音已保存为 WAV。', Boolean(result.warning));
   } catch {
@@ -57,25 +71,38 @@ function addExportItem(menu, voice) {
 }
 
 document.addEventListener('mouseup', (event) => {
-  if (event.button !== 2) return;
+  if (event.button !== 2) {
+    if (!event.target?.closest?.(menuSelector)) clearTarget();
+    return;
+  }
+  const now = performance.now();
+  const ambiguous = pending && pending.expires >= now;
+  clearTarget();
   const voice = findVoiceMessage(event.target);
-  pending = voice ? { voice, expires: performance.now() + 1000 } : null;
-  document.querySelectorAll(itemSelector).forEach((item) => item.remove());
+  pending = { expires: now + 1000 };
+  if (!ambiguous && voice) pending.target = { ...voice, origin: event.target,
+    id: voice.message.msgId, peer: voice.message.peerUid || voice.message.peerUin };
+}, true);
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') clearTarget();
 }, true);
 
 new MutationObserver((records) => {
-  if (!pending || performance.now() > pending.expires) {
-    pending = null;
-    return;
-  }
+  if (pending && performance.now() > pending.expires) pending = undefined;
+  if (!pending?.target) return;
+  const menus = new Set();
   for (const { addedNodes } of records) {
     for (const node of addedNodes) {
       if (node.nodeType !== Node.ELEMENT_NODE || !node.isConnected || node.matches(itemSelector)) continue;
       const menu = node.closest(menuSelector) || node.querySelector(menuSelector);
-      if (menu && addExportItem(menu, pending.voice)) {
-        pending = null;
-        return;
-      }
+      if (menu) menus.add(menu);
     }
+  }
+  if (menus.size > 1) { clearTarget(); return; }
+  const menu = menus.values().next().value;
+  if (menu && addExportItem(menu, pending.target)) {
+    selected = pending.target;
+    pending = undefined;
   }
 }).observe(document.documentElement, { childList: true, subtree: true });

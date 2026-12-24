@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('qwqntVoiceToAudio', {
-  save: (cachePath) => ipcRenderer.invoke('qwqnt.voice-to-audio.save', cachePath),
+  save: (cachePath, expectedBytes) => ipcRenderer.invoke('qwqnt.voice-to-audio.save', cachePath, expectedBytes),
   read: () => ipcRenderer.invoke('qwqnt.voice-to-audio.read'),
   chooseDirectory: () => ipcRenderer.invoke('qwqnt.voice-to-audio.choose-directory'),
   resetDirectory: () => ipcRenderer.invoke('qwqnt.voice-to-audio.reset-directory'),

@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/qwqnt-community/types/main/plugin.schema.json",
   "name": "qwqnt-voice-to-audio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "右键将 QQ 语音消息另存为 WAV 音频",
   "license": "GPL-3.0-only",
   "private": true,

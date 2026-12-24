@@ -20,6 +20,8 @@ export default ({ mode }) => {
           copyFile(decoder, join(outDir, 'silk.cjs')),
           copyFile(join(dirname(decoder), 'silk.wasm'), join(outDir, 'silk.wasm')),
           copyFile(join(dirname(decoder), '..', 'LICENSE'), 'dist/LICENSE-silk-wasm.txt'),
+          copyFile('src/main/decode-worker.mjs', join(outDir, 'decode-worker.mjs')),
+          copyFile('src/main/audio.mjs', join(outDir, 'audio.mjs')),
         ]);
       },
     }] : [],

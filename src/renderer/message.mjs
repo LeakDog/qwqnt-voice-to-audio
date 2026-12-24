@@ -1,5 +1,6 @@
 export function findVoiceMessage(target) {
-  if (!target?.closest?.('.message, .message-item, .message-container, .message-content')) return null;
+  const row = target?.closest?.('.message, .message-item, .message-container, .message-content');
+  if (!row) return null;
 
   let element = target;
   for (let depth = 0; element && depth < 12; depth++, element = element.parentElement) {
@@ -11,9 +12,13 @@ export function findVoiceMessage(target) {
         const message = [props?.msgRecord, props?.message, props?.item, props?.messageRecord]
           .find((candidate) => Array.isArray(candidate?.elements));
         if (!message) continue;
+        if (Number(message.recallTime) > 0) return null;
         const voices = message.elements.filter((item) => item?.pttElement);
         if (voices.length !== 1) return null;
-        return { cachePath: voices[0].pttElement.filePath || '' };
+        const { filePath, fileSize } = voices[0].pttElement;
+        const size = typeof fileSize === 'number' || /^\d+$/.test(fileSize ?? '') ? Number(fileSize) : 0;
+        return { row, message, element: voices[0], cachePath: filePath || '',
+          expectedBytes: Number.isSafeInteger(size) && size > 0 ? size : undefined };
       }
     }
   }

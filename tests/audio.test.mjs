@@ -25,12 +25,24 @@ test('converts Tencent SILK to playable 24 kHz mono PCM WAV and preserves an exi
   assert.equal(chunkInfo.find(({ chunkId }) => chunkId === 'data').dataLength, pcm.length);
   assert.ok(wav.subarray(44).some((byte) => byte !== 0));
   assert.equal(await convertToWav(wav, decoder), wav);
+  await assert.rejects(convertToWav(Buffer.from(silk.data.subarray(0, -1)), decoder), /音频包不完整/);
+  const complete = Buffer.from(silk.data);
+  let lastPacket = 10;
+  for (let offset = 10; offset < complete.length; offset += 2 + complete.readInt16LE(offset)) lastPacket = offset;
+  await assert.rejects(convertToWav(complete.subarray(0, lastPacket), decoder, 24000, complete.length), /缓存尚未写入完成/);
+  assert.equal((await convertToWav(complete, decoder, 24000, complete.length)).length, wav.length);
+  assert.equal(await convertToWav(wav, decoder, 24000, complete.length), wav);
+  const invalidWav = Buffer.from(wav);
+  invalidWav.writeUInt32LE(0, 24);
+  await assert.rejects(convertToWav(invalidWav, decoder), /WAV 文件头或音频长度无效/);
 });
 
 test('reports unsupported audio, failed decoding and paths outside the QQ voice cache', async () => {
   await assert.rejects(convertToWav(Buffer.from('#!AMR\n'), decoder), /仅支持/);
+  await assert.rejects(convertToWav(Buffer.from('\x02#!SILK_V3', 'ascii'), decoder), /没有有效的 SILK 音频包/);
   await assert.rejects(convertToWav(Buffer.from('#!SILK_V3\xff', 'ascii'), decoder), /无法解码|没有有效/);
-  await assert.rejects(readVoiceCache(new URL(import.meta.url).pathname), /未找到语音缓存/);
+  await assert.rejects(readVoiceCache(new URL(import.meta.url).pathname), /路径不受支持/);
+  await assert.rejects(readVoiceCache(''), /未找到语音缓存/);
 });
 
 test('finds actual voice records including an uncached voice, and ignores other messages', () => {
@@ -41,8 +53,13 @@ test('finds actual voice records including an uncached voice, and ignores other 
   elements.push({ textElement: { content: '消息' } });
   assert.equal(findVoiceMessage(target), null);
   elements.push({ pttElement: {} });
-  assert.deepEqual(findVoiceMessage(target), { cachePath: '' });
+  assert.equal(findVoiceMessage(target).cachePath, '');
   elements[1].pttElement.filePath = 'cached.amr';
-  assert.deepEqual(findVoiceMessage(target), { cachePath: 'cached.amr' });
+  elements[1].pttElement.fileSize = '1024';
+  assert.equal(findVoiceMessage(target).cachePath, 'cached.amr');
+  assert.equal(findVoiceMessage(target).expectedBytes, 1024);
+  assert.equal(findVoiceMessage(target).element, elements[1]);
   assert.equal(findVoiceMessage({ ...target, closest: () => null }), null);
+  parent.__VUE__[0].parent.props.msgRecord.recallTime = '123';
+  assert.equal(findVoiceMessage(target), null);
 });

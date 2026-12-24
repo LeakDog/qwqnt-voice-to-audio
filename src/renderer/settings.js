@@ -65,13 +65,15 @@ function buildPanel(view) {
     try {
       const result = await operation();
       if (result.error) throw new Error(result.error);
-      if (result.config) state = result;
-      if (!result.cancelled) status.textContent = success;
+      if (result.config) {
+        state = result;
+        renderState();
+      }
+      if (!result.cancelled) status.textContent = result.warning || success;
     } catch (error) {
       status.textContent = error.message;
       status.classList.add('error');
     } finally {
-      if (state) renderState();
       busy = false;
       updateControls();
     }

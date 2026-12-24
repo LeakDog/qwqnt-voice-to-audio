@@ -1,22 +1,21 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
-import { mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { Worker } from 'node:worker_threads';
+import { constants } from 'node:fs';
+import { copyFile, link, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { convertToWav, readVoiceCache } from './audio.mjs';
 import { createStateStore, sampleRates } from './state.mjs';
 
 const pluginPath = typeof __self === 'undefined' ? path.resolve(__dirname, '../..') : __self.meta.path;
-const entryPath = path.join(pluginPath, 'dist', 'main', 'index.js');
-const loadDecoder = createRequire(entryPath);
-const activeExports = new Set();
+const workerPath = path.join(pluginPath, 'dist', 'main', 'decode-worker.mjs');
+let exporting = false;
 const configRoot = typeof qwqnt === 'undefined' ? app.getPath('userData') : qwqnt.framework.paths.configs;
 const store = createStateStore(path.join(configRoot, 'qwqnt-voice-to-audio'));
 
 function register(action, handler) {
-  ipcMain.handle(`qwqnt.voice-to-audio.${action}`, async (event, value) => {
+  ipcMain.handle(`qwqnt.voice-to-audio.${action}`, async (event, ...values) => {
     try {
-      return await handler(event, value);
+      return await handler(event, ...values);
     } catch (error) {
       console.error('[语音转音频]', action, error.code || error.name);
       return { error: error.code ? '无法读取或写入文件，请检查目录是否存在及其权限。' : error.message };
@@ -27,6 +26,27 @@ function register(action, handler) {
 function showDialog(sender, show, options) {
   const parent = BrowserWindow.fromWebContents(sender);
   return parent ? show(parent, options) : show(options);
+}
+
+async function decodeVoice(cachePath, sampleRate, expectedBytes, sender) {
+  if (sender.isDestroyed()) return null;
+  const worker = new Worker(workerPath, { workerData: { cachePath, sampleRate, expectedBytes } });
+  let timeout;
+  let cancel;
+  try {
+    return await new Promise((resolve, reject) => {
+      cancel = () => resolve(null);
+      sender.once('destroyed', cancel);
+      timeout = setTimeout(() => reject(new Error('语音解码超时，请重试。')), 15000);
+      worker.once('message', ({ bytes, error }) => error ? reject(new Error(error)) : resolve(Buffer.from(bytes)));
+      worker.once('error', reject);
+      worker.once('exit', () => reject(new Error('语音解码进程提前退出。')));
+    });
+  } finally {
+    clearTimeout(timeout);
+    sender.removeListener('destroyed', cancel);
+    await worker.terminate();
+  }
 }
 
 register('read', () => store.read());
@@ -57,15 +77,13 @@ register('reveal', async (_event, id) => {
   return { ok: true };
 });
 
-register('save', async (event, cachePath) => {
+register('save', async (event, cachePath, expectedBytes) => {
   const sender = event.sender;
-  if (activeExports.has(sender.id)) return { error: '正在导出另一条语音。' };
-  activeExports.add(sender.id);
+  if (exporting) return { error: '正在导出另一条语音。' };
+  exporting = true;
 
   try {
     const { config } = await store.read();
-    const source = await readVoiceCache(cachePath);
-    const wav = await convertToWav(source, loadDecoder('./silk.cjs'), config.sampleRate);
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     const fileName = `QQ语音-${stamp}.wav`;
     let destination;
@@ -88,11 +106,31 @@ register('save', async (event, cachePath) => {
       return { error: '请选择以 .wav 结尾的文件名。' };
     }
 
+    const existing = await stat(destination).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (existing) return { error: '目标文件已存在，请选择另一个文件名。' };
+    const wav = await decodeVoice(cachePath, config.sampleRate, expectedBytes, sender);
+    if (!wav || sender.isDestroyed()) return { cancelled: true };
+
     const tempDir = await mkdtemp(path.join(path.dirname(destination), '.qwqnt-voice-'));
     const tempFile = path.join(tempDir, 'voice.wav');
     try {
       await writeFile(tempFile, wav, { flag: 'wx' });
-      await rename(tempFile, destination);
+      if (sender.isDestroyed()) return { cancelled: true };
+      try {
+        await link(tempFile, destination);
+      } catch (error) {
+        if (!['ENOTSUP', 'ENOSYS', 'EXDEV', 'EINVAL', 'EPERM'].includes(error.code)) throw error;
+        if (sender.isDestroyed()) return { cancelled: true };
+        // Filesystems without hard links still need exclusive, no-overwrite publication.
+        await copyFile(tempFile, destination, constants.COPYFILE_EXCL);
+      }
+    } catch (error) {
+      if (error.code === 'EEXIST') return { error: '目标文件已存在，请选择另一个文件名。' };
+      if (error.code === 'ENOSPC') return { error: '磁盘空间不足，未保存语音。' };
+      throw error;
     } finally {
       await rm(tempDir, { recursive: true, force: true }).catch((error) => {
         console.warn('[语音转音频] 未能清理导出临时目录:', error.code);
@@ -102,10 +140,10 @@ register('save', async (event, cachePath) => {
       await store.addExport(destination);
     } catch (error) {
       console.error('[语音转音频] 无法记录导出历史', error.code || error.name);
-      return { saved: true, warning: '音频已保存，但无法写入导出记录。' };
+      return { saved: true, filePath: destination, warning: `音频已保存，但无法写入导出记录：${destination}` };
     }
-    return { saved: true };
+    return { saved: true, filePath: destination };
   } finally {
-    activeExports.delete(sender.id);
+    exporting = false;
   }
 });
